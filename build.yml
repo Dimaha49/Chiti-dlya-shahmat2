@@ -1,0 +1,55 @@
+name: Build APK
+
+on:
+  workflow_dispatch:
+  push:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.7"
+
+      - name: Распаковать проект
+        run: unzip -q ChessHelper-src.zip
+
+      - name: Скачать Stockfish для Android
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          URL=$(gh api "repos/official-stockfish/Stockfish/releases?per_page=10" --jq '[.[].assets[] | select(.name | test("android"; "i")) | select(.name | test("arm64|armv8"; "i")) | select(.name | test("dotprod"; "i") | not)] | sort_by(.name | test("universal"; "i") | not) | .[0].browser_download_url')
+          echo "Stockfish URL: $URL"
+          test -n "$URL"
+          mkdir -p sf
+          curl -fL "$URL" -o sf/pkg
+          cd sf
+          if [[ "$URL" == *.zip ]]; then unzip -q pkg; else tar -xf pkg; fi
+          BIN=$(find . -type f -iname 'stockfish*android*' -size +1M | head -1)
+          echo "Binary: $BIN"
+          test -n "$BIN"
+          cd ..
+          mkdir -p ChessHelper/app/src/main/jniLibs/arm64-v8a
+          cp "sf/$BIN" ChessHelper/app/src/main/jniLibs/arm64-v8a/libstockfish.so
+          file ChessHelper/app/src/main/jniLibs/arm64-v8a/libstockfish.so
+
+      - name: Принять лицензии Android SDK
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+
+      - name: Собрать APK
+        working-directory: ChessHelper
+        run: gradle assembleDebug --no-daemon
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ChessHelper-apk
+          path: ChessHelper/app/build/outputs/apk/debug/app-debug.apk
